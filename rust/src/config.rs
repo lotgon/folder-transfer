@@ -118,7 +118,7 @@ const SERVE_UPGRADE_KEYS: &[(&str, &str, &str)] = &[
     ("noFirewall", "false", "do not touch the Windows firewall (no-op on Linux)"),
     ("allowIp", "\"\"", "restrict to one source IP (empty = any)"),
     ("serverHost", "\"\"", "address put in the generated client (empty = auto-detect)"),
-    ("clientOut", "\"\"", "where to write the generated client file (empty = default)"),
+    ("clientOut", "\"\"", "write the receiver's connection JSON here (empty = don't, just print the command)"),
 ];
 
 /// Append any missing current keys (with defaults + a comment) to an older serve

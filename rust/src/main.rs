@@ -63,7 +63,9 @@ struct ServeArgs {
     /// Address baked into the generated client (default: auto-detected IPv4).
     #[arg(long)]
     server_host: Option<String>,
-    /// Where to write the generated client connection file.
+    /// Write the receiver's connection JSON here. Default: none — only the
+    /// ready-to-run command is printed (the token is a secret; pass this only if you
+    /// actually want a file).
     #[arg(long)]
     client_out: Option<String>,
     /// Do not touch the Windows firewall (no-op on Linux).
@@ -413,7 +415,7 @@ fn cmd_serve(a: ServeArgs) -> Result<(), BoxError> {
 
     // Generated client: write the connection JSON and print a ready-to-run command.
     let host = server_host.unwrap_or_else(detect_server_host);
-    generate_client(&host, port, &tok, &identity.fingerprint, &folders, &config_path, &client_out)?;
+    generate_client(&host, port, &tok, &identity.fingerprint, &client_out)?;
 
     // Open the firewall (Windows best-effort; no-op elsewhere). Held until return.
     let _fw = if no_firewall {
@@ -509,7 +511,7 @@ fn enable_vt() {}
 
 /// Print the receiver command in a hard-to-miss, cream-coloured block (color only
 /// when stderr is a real terminal; plain text when redirected to a file).
-fn print_receiver_command(cmd: &str, file_hint: &str) {
+fn print_receiver_command(cmd: &str, file_hint: Option<&str>) {
     let tty = std::io::stderr().is_terminal();
     if tty {
         enable_vt();
@@ -528,7 +530,10 @@ fn print_receiver_command(cmd: &str, file_hint: &str) {
     eprintln!();
     eprintln!("      {cream}{cmd}{reset}");
     eprintln!();
-    eprintln!("   {dim}(or append a destination folder, or use the saved file: {file_hint}){reset}");
+    match file_hint {
+        Some(hint) => eprintln!("   {dim}(or append a destination folder, or use the saved file: {hint}){reset}"),
+        None => eprintln!("   {dim}(or append a destination folder to skip the save prompt){reset}"),
+    }
     eprintln!("  {bar}");
     eprintln!();
 }
@@ -547,74 +552,47 @@ fn prompt_destination() -> Result<String, BoxError> {
     Ok(if picked.is_empty() { cwd } else { picked.to_string() })
 }
 
-/// Write the generated-client connection JSON and print a ready-to-run command.
-#[allow(clippy::too_many_arguments)]
+/// Print the ready-to-run receiver command. A connection JSON is written ONLY when
+/// a path was explicitly requested (`--client-out` / `clientOut`); by default nothing
+/// is written to disk — the printed command carries everything the receiver needs
+/// (and, being the token, it should be treated as a secret).
 fn generate_client(
     host: &str,
     port: u16,
     token: &str,
     fingerprint: &str,
-    folders: &[String],
-    config_path: &Option<String>,
     client_out: &Option<String>,
 ) -> Result<(), BoxError> {
-    let name = derive_client_name(folders, config_path);
-    let out_path = match client_out {
-        Some(p) => PathBuf::from(p),
-        None => default_client_out(&name),
-    };
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create client-out folder {}: {e} (check the 'clientOut' path in your config)", parent.display()))?;
+    let file_hint = if let Some(p) = client_out {
+        let out_path = PathBuf::from(p);
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create client-out folder {}: {e} (check the 'clientOut' path in your config)", parent.display()))?;
+            }
         }
-    }
-    let conn = config::ClientConn {
-        server: Some(host.to_string()),
-        port: Some(port),
-        token: Some(token.to_string()),
-        fingerprint: Some(fingerprint.to_string()),
-        // ignore + streams are pushed by the server after connecting, not carried here.
-        ignore: None,
-        streams: None,
-    };
-    std::fs::write(&out_path, conn.to_json())
-        .map_err(|e| format!("cannot write client file {}: {e}", out_path.display()))?;
-
-    eprintln!("[ft] client connection file -> {}", out_path.display());
-    let connname = out_path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| out_path.display().to_string());
-    let cmd = format!("ft get --server {host} --port {port} --token {token} --fingerprint {fingerprint}");
-    print_receiver_command(&cmd, &format!("ft {connname} <DEST>"));
-    Ok(())
-}
-
-/// Derive a short name for the generated client file.
-fn derive_client_name(folders: &[String], config_path: &Option<String>) -> String {
-    if folders.len() == 1 {
-        if let Some(leaf) = Path::new(folders[0].trim().trim_matches('"')).file_name() {
-            return leaf.to_string_lossy().into_owned();
-        }
-    } else if let Some(c) = config_path {
-        if let Some(stem) = Path::new(c).file_stem() {
-            return stem.to_string_lossy().into_owned();
-        }
-    }
-    if folders.len() > 1 {
-        "multi".to_string()
+        let conn = config::ClientConn {
+            server: Some(host.to_string()),
+            port: Some(port),
+            token: Some(token.to_string()),
+            fingerprint: Some(fingerprint.to_string()),
+            // ignore + streams are pushed by the server after connecting, not carried here.
+            ignore: None,
+            streams: None,
+        };
+        std::fs::write(&out_path, conn.to_json())
+            .map_err(|e| format!("cannot write client file {}: {e}", out_path.display()))?;
+        eprintln!("[ft] client connection file -> {}", out_path.display());
+        let connname = out_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| out_path.display().to_string());
+        Some(format!("ft {connname} <DEST>"))
     } else {
-        "Share".to_string()
-    }
-}
+        None
+    };
 
-/// Default connection-file path: `download-scripts/ft-download-<name>.json` next
-/// to the binary.
-fn default_client_out(name: &str) -> PathBuf {
-    let base = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("download-scripts").join(format!("ft-download-{name}.json"))
+    let cmd = format!("ft get --server {host} --port {port} --token {token} --fingerprint {fingerprint}");
+    print_receiver_command(&cmd, file_hint.as_deref());
+    Ok(())
 }
