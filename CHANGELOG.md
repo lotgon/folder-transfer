@@ -45,6 +45,11 @@ aims to follow [Semantic Versioning](https://semver.org/).
   block of each window, so the first `--debug` line shows a real link rate, not a startup artifact.)
 
 ### CLI / UX (Rust `ft`)
+- **No connection file written by default.** `ft serve` used to always drop
+  `download-scripts/ft-download-*.json` (which carries the session token). It now writes a connection
+  file only when you explicitly pass `--client-out <path>` (or `clientOut` in a config); by default it
+  just prints the ready-to-run `ft get …` command. Most workflows pass the command around and never
+  need the file — and the token no longer lands on disk unasked.
 - **Interactive setup with no arguments.** Running `ft` with no arguments in a terminal starts a small
   guided `serve` setup: type the folder to share, then pick which local interface to advertise from an
   arrow-key list of the machine's IPs (handy on a multi-homed server). It then serves and prints the
