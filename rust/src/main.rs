@@ -225,16 +225,19 @@ fn interactive_serve() -> Result<(), BoxError> {
     eprintln!("       (see server.example.json for every option). Press Ctrl+C to cancel.");
     eprintln!();
 
-    // 1. Folder to share (default = current directory; must exist).
-    let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_else(|_| ".".into());
+    // 1. Folder to share. No default: you must type which folder to sync (accepting
+    //    the current directory on Enter would silently share whatever dir ft was run
+    //    from). Empty / non-existent input just re-asks.
     let folder: String = Input::with_theme(&theme)
-        .with_prompt("Folder to share")
-        .default(cwd)
+        .with_prompt("Which folder do you want to sync? (type the full path)")
         .validate_with(|s: &String| -> Result<(), &str> {
-            if Path::new(s.trim().trim_matches('"')).is_dir() {
-                Ok(())
-            } else {
+            let p = s.trim().trim_matches('"');
+            if p.is_empty() {
+                Err("type the folder you want to sync to the receiver")
+            } else if !Path::new(p).is_dir() {
                 Err("that folder does not exist")
+            } else {
+                Ok(())
             }
         })
         .interact_text()?;
