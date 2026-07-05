@@ -71,7 +71,6 @@ pub struct ServeFileConfig {
     pub server_host: Option<String>,
     pub idle_seconds: Option<u64>,
     pub stall_timeout: Option<u64>,
-    pub client_out: Option<String>,
     pub cutover: Option<bool>,
     pub once: Option<bool>,
     pub no_firewall: Option<bool>,
@@ -117,8 +116,7 @@ const SERVE_UPGRADE_KEYS: &[(&str, &str, &str)] = &[
     ("cutover", "false", "two-phase cutover (implies once, streams = 1)"),
     ("noFirewall", "false", "do not touch the Windows firewall (no-op on Linux)"),
     ("allowIp", "\"\"", "restrict to one source IP (empty = any)"),
-    ("serverHost", "\"\"", "address put in the generated client (empty = auto-detect)"),
-    ("clientOut", "\"\"", "write the receiver's connection JSON here (empty = don't, just print the command)"),
+    ("serverHost", "\"\"", "address put in the printed receiver command (empty = auto-detect)"),
 ];
 
 /// Append any missing current keys (with defaults + a comment) to an older serve
