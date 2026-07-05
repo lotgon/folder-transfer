@@ -32,6 +32,10 @@ getrandom = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
+# Interactive setup when `ft` runs with no arguments: arrow-key menus (dialoguer)
+# and listing local interfaces (if-addrs). Pure Rust, statically linked -> still one binary.
+dialoguer = { version = "0.11", default-features = false }
+if-addrs = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 # Canonicalize without the \\?\ verbatim prefix so the safety-prefix check works.

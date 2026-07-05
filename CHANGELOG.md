@@ -45,6 +45,12 @@ aims to follow [Semantic Versioning](https://semver.org/).
   block of each window, so the first `--debug` line shows a real link rate, not a startup artifact.)
 
 ### CLI / UX (Rust `ft`)
+- **Interactive setup with no arguments.** Running `ft` with no arguments in a terminal starts a small
+  guided `serve` setup: type the folder to share, then pick which local interface to advertise from an
+  arrow-key list of the machine's IPs (handy on a multi-homed server). It then serves and prints the
+  receiver command — and reminds you that a prepared JSON config (`ft your-config.json`) skips the
+  questions entirely. Scripts / pipes (no TTY) are unaffected; they still get the usage message. (Adds
+  `dialoguer` + `if-addrs`, both pure Rust — the release stays a single static binary.)
 - **The window no longer closes before you can read the result.** When `ft` is launched into its own
   console (double-clicked, or from a launcher) it now waits for Enter at the end, so the final
   `sync DONE … bytes=… @ … MB/s` summary stays on screen. It only pauses when it owns the console and

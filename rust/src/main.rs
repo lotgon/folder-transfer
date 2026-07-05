@@ -127,9 +127,24 @@ fn main() {
     // rustls 0.23 wants a process-default crypto provider for some paths.
     let _ = rustls::crypto::ring::default_provider().install_default();
 
+    let raw: Vec<String> = std::env::args().collect();
+    // No arguments AND an interactive terminal -> a small guided `serve` setup.
+    // (Piped / scripted with no args still falls through to clap's usage message.)
+    if raw.len() == 1 && std::io::stdin().is_terminal() {
+        let code = match interactive_serve() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("[ft] error: {e}");
+                1
+            }
+        };
+        pause_at_exit(true);
+        std::process::exit(code);
+    }
+
     // Allow `ft <folder-or-json> [dest] [flags]` with no subcommand, PowerShell-style:
     // the first positional decides serve vs get; `serve`/`get` stay available explicitly.
-    let argv = rewrite_argv(std::env::args().collect());
+    let argv = rewrite_argv(raw);
     let cli = Cli::parse_from(argv);
     let force_pause = match &cli.cmd {
         Cmd::Serve(a) => a.pause,
@@ -182,6 +197,85 @@ fn pause_at_exit(force: bool) {
     std::io::stderr().flush().ok();
     let mut s = String::new();
     let _ = std::io::stdin().lock().read_line(&mut s);
+}
+
+/// Non-loopback IPv4 addresses as (menu-label, ip-string), for the interface picker.
+fn list_ipv4() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Ok(ifaces) = if_addrs::get_if_addrs() {
+        for iface in ifaces {
+            if iface.is_loopback() {
+                continue;
+            }
+            if let std::net::IpAddr::V4(v4) = iface.ip() {
+                out.push((format!("{v4}   [{}]", iface.name), v4.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Guided `serve` setup shown when `ft` is run with no arguments in a terminal:
+/// pick the folder to share and which local interface to advertise, then serve
+/// with otherwise-default options.
+fn interactive_serve() -> Result<(), BoxError> {
+    use dialoguer::{theme::ColorfulTheme, Input, Select};
+    let theme = ColorfulTheme::default();
+
+    eprintln!();
+    eprintln!("  ft interactive setup (no arguments given)");
+    eprintln!("  Tip: prepare a JSON config once and run  ft your-config.json  to skip all this");
+    eprintln!("       (see server.example.json for every option). Press Ctrl+C to cancel.");
+    eprintln!();
+
+    // 1. Folder to share (default = current directory; must exist).
+    let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_else(|_| ".".into());
+    let folder: String = Input::with_theme(&theme)
+        .with_prompt("Folder to share")
+        .default(cwd)
+        .validate_with(|s: &String| -> Result<(), &str> {
+            if Path::new(s.trim().trim_matches('"')).is_dir() {
+                Ok(())
+            } else {
+                Err("that folder does not exist")
+            }
+        })
+        .interact_text()?;
+    let folder = folder.trim().trim_matches('"').to_string();
+
+    // 2. Which interface / address to advertise to the receiver (baked into the
+    //    printed `ft get --server <addr>` command).
+    let mut ips = list_ipv4();
+    let mut labels: Vec<String> = ips.iter().map(|(label, _)| label.clone()).collect();
+    labels.push("auto-detect (let ft pick the outgoing IP)".to_string());
+    let choice = Select::with_theme(&theme)
+        .with_prompt("Advertise which interface to the receiver")
+        .items(&labels)
+        .default(0)
+        .interact()?;
+    let server_host: Option<String> = if choice < ips.len() { Some(ips.remove(choice).1) } else { None };
+    eprintln!();
+
+    cmd_serve(ServeArgs {
+        folder: Some(folder),
+        config: None,
+        ignore: None,
+        no_compress: false,
+        compress_margin: None,
+        streams: None,
+        port: None,
+        allow_ip: None,
+        idle_seconds: None,
+        stall_timeout: None,
+        once: false,
+        server_host,
+        client_out: None,
+        no_firewall: false,
+        cutover: false,
+        debug: false,
+        debug_log: None,
+        pause: false, // main pauses once at the very end
+    })
 }
 
 /// Rewrite argv so a bare first positional works without a subcommand:
