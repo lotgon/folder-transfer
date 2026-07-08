@@ -6,6 +6,14 @@ aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### CLI / UX (Rust `ft`)
+- **Self-diagnosis on a failed connection.** When `ft get` can't reach the server, instead of a bare
+  OS error it now prints a quick check: it classifies the socket error, does a short TCP probe to the
+  port, and pings the host. So you immediately see *why* — blocked **locally** by a firewall/VPN
+  (the `10013` a split-tunnel VPN throws), **connection refused** (server not running / wrong port),
+  **timeout** (wrong IP / network / packets dropped), **DNS** (name won't resolve), or **TCP is open
+  but the handshake failed** (wrong token / fingerprint) — each with a one-line hint.
+
 ### Planned
 - Block‑level delta (rsync‑style) for large, slowly‑changing files.
 - VSS snapshot serving for zero‑downtime consistent database copies.
