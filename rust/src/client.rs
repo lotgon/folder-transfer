@@ -570,6 +570,66 @@ fn prepare_dest(to: &str) -> Result<(PathBuf, String), BoxError> {
     Ok((to_canon, prefix))
 }
 
+/// When the initial connection fails, print a quick self-diagnosis instead of just a
+/// raw OS error: resolve the name, do a plain TCP probe (classifying the socket
+/// error), and ping the host — so the user can tell "server down" from "blocked
+/// locally by a firewall/VPN" from "wrong network".
+fn diagnose_network(server: &str, port: u16) {
+    use std::io::ErrorKind;
+    use std::net::ToSocketAddrs;
+    eprintln!("[ft] couldn't connect to {server}:{port} — quick check:");
+
+    let addr = match (server, port).to_socket_addrs().ok().and_then(|mut a| a.next()) {
+        Some(a) => a,
+        None => {
+            eprintln!("   • name lookup: FAILED — can't resolve '{server}' (typo, or DNS?)");
+            return;
+        }
+    };
+
+    match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+        Ok(_) => eprintln!(
+            "   • TCP {port}: OPEN — the network is fine. The handshake failed AFTER connecting, so \
+             check the token / fingerprint (they change every time the server restarts)."
+        ),
+        Err(e) => {
+            let why = match e.kind() {
+                ErrorKind::PermissionDenied =>
+                    "blocked LOCALLY before the packet left this machine (firewall / VPN filter / security policy). Check VPN split-tunnel, or allow ft outbound.",
+                ErrorKind::ConnectionRefused =>
+                    "reached the host, but nothing is listening there. Is the server running, and is this the right port?",
+                ErrorKind::TimedOut =>
+                    "no response. Host unreachable, wrong IP/network, or a firewall is silently dropping the packets.",
+                _ => "(see the OS error above).",
+            };
+            eprintln!("   • TCP {port}: {e} — {why}");
+        }
+    }
+
+    match ping_host(server) {
+        Some(true) => eprintln!("   • ping: host replies — it's up and reachable."),
+        Some(false) => eprintln!("   • ping: NO reply — host down / wrong IP / different network / ICMP blocked."),
+        None => {}
+    }
+}
+
+/// Best-effort ICMP ping (one packet, short timeout) via the OS `ping`. `None` if it
+/// couldn't run; ICMP is often blocked even when the host is up, so read a failure
+/// alongside the TCP probe, not on its own.
+fn ping_host(host: &str) -> Option<bool> {
+    let args: &[&str] = if cfg!(windows) {
+        &["-n", "1", "-w", "1500"]
+    } else {
+        &["-c", "1", "-W", "2"]
+    };
+    std::process::Command::new("ping")
+        .args(args)
+        .arg(host)
+        .output()
+        .ok()
+        .map(|o| o.status.success())
+}
+
 /// Entry point for `ft get`. The server tells us how many streams to use and the
 /// ignore patterns after connecting; CLI overrides win if provided.
 pub fn run(
@@ -590,7 +650,13 @@ pub fn run(
         Err(_) => true,
     };
     let config = tls::make_client_config(fingerprint)?;
-    let (mut probe, scfg) = connect_auth(config.clone(), server, port, token)?;
+    let (mut probe, scfg) = match connect_auth(config.clone(), server, port, token) {
+        Ok(x) => x,
+        Err(e) => {
+            diagnose_network(server, port);
+            return Err(e);
+        }
+    };
     let streams = streams_override.unwrap_or(scfg.streams).max(1);
     let ignore_spec = ignore_override.unwrap_or(scfg.ignore);
     let ignore = IgnoreSet::parse(&ignore_spec);
